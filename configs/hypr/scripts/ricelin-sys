@@ -51,7 +51,28 @@ under_systemd() {
 # A systemd user unit with this name exists for the current login.
 user_unit() { under_systemd && have systemctl && systemctl --user cat "$1.service" >/dev/null 2>&1; }
 
-is_running() { pgrep -x "$1" >/dev/null 2>&1; }
+is_running() {
+    case "$1" in
+        lxqt-policykit-agent)
+            # Linux comm is limited to 15 bytes; match the full executable name.
+            pgrep -f '[l]xqt-policykit-agent' >/dev/null 2>&1
+            ;;
+        *)
+            pgrep -x "$1" >/dev/null 2>&1
+            ;;
+    esac
+}
+
+stop_process() {
+    case "$1" in
+        lxqt-policykit-agent)
+            pkill -f '[l]xqt-policykit-agent' 2>/dev/null
+            ;;
+        *)
+            pkill -x "$1" 2>/dev/null
+            ;;
+    esac
+}
 
 wait_gone() {
     i=0
@@ -96,6 +117,25 @@ daemon_bin() {
         fi
         if exe "$d/hyprpolkitagent"; then
             echo "$d/hyprpolkitagent"
+            return 0
+        fi
+    done
+    return 1
+}
+
+# Prefer Hyprland's native agent, but use LXQt's agent when that is the
+# installed option. Check running processes first so session-start never
+# launches a second authentication agent over one already in the session.
+polkit_agent_name() {
+    for candidate in hyprpolkitagent lxqt-policykit-agent; do
+        if is_running "$candidate"; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    for candidate in hyprpolkitagent lxqt-policykit-agent; do
+        if daemon_bin "$candidate" >/dev/null 2>&1; then
+            echo "$candidate"
             return 0
         fi
     done
@@ -167,16 +207,23 @@ cmd_service() {
         return
     fi
 
+    if [ "$name" = hyprpolkitagent ]; then
+        name="$(polkit_agent_name)" || {
+            note "no Polkit authentication agent is installed (tried hyprpolkitagent and lxqt-policykit-agent)"
+            return 1
+        }
+    fi
+
     case "$verb" in
         stop)
-            pkill -x "$name" 2>/dev/null
+            stop_process "$name"
             return 0
             ;;
         start)
             is_running "$name" && return 0
             ;;
         restart)
-            pkill -x "$name" 2>/dev/null
+            stop_process "$name"
             wait_gone "$name"
             ;;
     esac
@@ -239,10 +286,11 @@ cmd_doctor() {
     printf '%-14s %s\n' init "$(ps -p 1 -o comm= 2>/dev/null | tr -d ' ')"
     printf '%-14s %s\n' systemd "$(under_systemd && echo running || echo no)"
     for t in systemctl loginctl systemd-inhibit elogind-inhibit wlinhibit busctl gdbus \
-        pipewire wireplumber pipewire-pulse hypridle hyprsunset notify-send; do
+        pipewire wireplumber pipewire-pulse hypridle hyprsunset lxqt-policykit-agent notify-send; do
         printf '%-14s %s\n' "$t" "$(command -v "$t" || echo -)"
     done
     printf '%-14s %s\n' hyprpolkitagent "$(daemon_bin hyprpolkitagent || echo -)"
+    printf '%-14s %s\n' polkit-agent "$(polkit_agent_name || echo -)"
 }
 
 cmd="${1:-}"

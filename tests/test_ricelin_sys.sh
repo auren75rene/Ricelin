@@ -139,7 +139,15 @@ refute "start is a no-op when it is already running" '^hypridle'
 
 new_env; stub hyprpolkitagent
 run service start polkit
-await "polkit is an alias for hyprpolkitagent" '^hyprpolkitagent'
+await "polkit prefers the Hyprland agent when installed" '^hyprpolkitagent'
+
+new_env; stub lxqt-policykit-agent
+run service start polkit
+await "polkit falls back to the LXQt agent when needed" '^lxqt-policykit-agent'
+
+new_env; stub lxqt-policykit-agent
+run service stop polkit
+expect "LXQt agent stop matches its full executable name" '^pkill -f \[l\]xqt-policykit-agent'
 
 new_env
 run service restart hypridle; status 1 $? "missing daemon exits 1"
@@ -171,9 +179,10 @@ for b in pipewire wireplumber pipewire-pulse hyprpolkitagent hypridle hyprsunset
 done
 expect "hypridle is restarted to pick up its config" '^pkill -x hypridle'
 
-new_env; stub pipewire; stub hypridle; stub hyprpolkitagent
+new_env; stub pipewire; stub hypridle; stub lxqt-policykit-agent
 export RICELIN_SKIP_AUDIO=1
 run session-start
+await "session-start uses the LXQt agent fallback" '^lxqt-policykit-agent'
 await "RICELIN_SKIP_AUDIO still starts hypridle" '^hypridle'
 refute "RICELIN_SKIP_AUDIO leaves pipewire alone" '^pipewire'
 
